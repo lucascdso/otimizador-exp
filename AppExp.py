@@ -27,7 +27,7 @@ def buscar_seller_fuzzy(nome_busca, lista_sellers):
     match, score = process.extractOne(nome_busca, lista_sellers)
     return match if score >= 60 else None
 
-# --- Funções de Limpeza de Dados (Para tratar emojis, vírgulas e pontos) ---
+# --- Funções de Limpeza de Dados ---
 def clean_qtd_pedidos(val):
     if pd.isna(val): return 0
     val = str(val).strip()
@@ -190,7 +190,7 @@ if uploaded_file:
                         
                     elif prazo_sim > meta_prazo:
                         candidatos = df_otimizado.loc[sellers_livres]
-                        candidatos = candidatos[candidatos['Cenário Recommended'].isin(['-2', '-1', 'Atual', '+1', '+2', '+3']) if 'Cenário Recommended' in candidatos.columns else candidatos['Cenário Recomendado'].isin(['-2', '-1', 'Atual', '+1', '+2', '+3'])]
+                        candidatos = candidatos[candidatos['Cenário Recomendado'].isin(['-2', '-1', 'Atual', '+1', '+2', '+3'])]
                         if candidatos.empty: break
                         
                         candidatos['Score_Perda'] = candidatos['Perda_NS_Menos1'] * candidatos['Qtd Pedidos']
@@ -209,20 +209,39 @@ if uploaded_file:
                 # --- Processamento dos Resultados de Impacto ---
                 ns_final, prazo_final = calcular_metricas_globais(df_otimizado, 'Novo NS', 'Novo Prazo')
                 
-                # Diferença direta de NS por Seller (Em pontos percentuais)
+                # Diferença direta de NS por Seller
                 df_otimizado['Delta NS (p.p.)'] = (df_otimizado['Novo NS'] - df_otimizado['NS (Atual)']) * 100
                 
-                # Impacto Ponderado de cada um no TODO
+                # Impacto Ponderado
                 df_otimizado['Impacto NS Todo (p.p)'] = ((df_otimizado['Novo NS'] - df_otimizado['NS (Atual)']) * (df_otimizado['Qtd Pedidos'] / vol_total)) * 100
                 df_otimizado['Impacto Prazo Todo (Dias Abs)'] = (df_otimizado['Novo Prazo'] - df_otimizado['Prazo Prometido (Dias Úteis)']) * (df_otimizado['Qtd Pedidos'] / vol_total)
+                df_otimizado['Impacto NPS Todo'] = df_otimizado['Impacto NS Todo (p.p)'] * 3
                 
-                # Montagem da Tabela Estruturada para Exibição e Exportação
+                # Montagem da Tabela Inicial
                 tabela_final = df_otimizado[['Seller', 'Qtd Pedidos', 'Prazo Prometido (Dias Úteis)', 'NS (Atual)', 
                                             'Cenário Recomendado', 'Novo Prazo', 'Novo NS', 'Delta NS (p.p.)',
-                                            'Impacto NS Todo (p.p)', 'Impacto Prazo Todo (Dias Abs)']].copy()
+                                            'Impacto NS Todo (p.p)', 'Impacto NPS Todo', 'Impacto Prazo Todo (Dias Abs)']].copy()
                 
                 tabela_final = tabela_final.sort_values(by='Impacto NS Todo (p.p)', ascending=False)
                 
+                # --- NOVA LINHA DE RESUMO (AO FINAL DA TABELA) ---
+                linha_resumo = pd.DataFrame([{
+                    'Seller': '🎯 RESUMO GLOBAL (Ponderado)',
+                    'Qtd Pedidos': int(tabela_final['Qtd Pedidos'].sum()),
+                    'Prazo Prometido (Dias Úteis)': prazo_atual,
+                    'NS (Atual)': ns_atual,
+                    'Cenário Recomendado': '-',
+                    'Novo Prazo': prazo_final,
+                    'Novo NS': ns_final,
+                    'Delta NS (p.p.)': (ns_final - ns_atual) * 100,
+                    'Impacto NS Todo (p.p)': tabela_final['Impacto NS Todo (p.p)'].sum(),
+                    'Impacto NPS Todo': tabela_final['Impacto NPS Todo'].sum(),
+                    'Impacto Prazo Todo (Dias Abs)': tabela_final['Impacto Prazo Todo (Dias Abs)'].sum()
+                }])
+                
+                tabela_final = pd.concat([tabela_final, linha_resumo], ignore_index=True)
+                # -------------------------------------------------
+
                 # Exibição dos KPI Cards Principais
                 st.subheader("📊 Resultados Globais da Otimização")
                 res_col1, res_col2 = st.columns(2)
@@ -231,16 +250,15 @@ if uploaded_file:
                 res_col1.metric("Novo NS Global Estimado", f"{ns_final*100:.2f}%", f"{delta_ns_global_pp:+.2f} p.p.")
                 res_col2.metric("Novo Prazo Global Estimado", f"{prazo_final:.2f} dias", f"{prazo_final - prazo_atual:+.2f} dias", delta_color="inverse")
                 
-                # --- Análise de Impacto de NPS (Regra: 1 p.p de NS = 3 pontos de NPS) ---
                 st.subheader("🎯 Projeção de Impacto em NPS (Net Promoter Score)")
-                impacto_nps = delta_ns_global_pp * 3
+                impacto_nps_global = delta_ns_global_pp * 3
                 
                 nps_col1, nps_col2 = st.columns(2)
                 with nps_col1:
-                    if impacto_nps >= 0:
-                        st.success(f"📈 **Ganho Estimado no NPS:** +{impacto_nps:.2f} pontos no Todo")
+                    if impacto_nps_global >= 0:
+                        st.success(f"📈 **Ganho Estimado no NPS Global:** +{impacto_nps_global:.2f} pontos")
                     else:
-                        st.error(f"📉 **Perda Estimada no NPS:** {impacto_nps:.2f} pontos no Todo")
+                        st.error(f"📉 **Perda Estimada no NPS Global:** {impacto_nps_global:.2f} pontos")
                 with nps_col2:
                     st.info(f"💡 *Regra de Negócio:* Cada 1.0 p.p. de alteração no Nível de Serviço (NS) reflete em ±3.0 pontos na percepção do cliente final (NPS).")
                 
@@ -253,6 +271,7 @@ if uploaded_file:
                 tabela_display['Novo NS'] = (tabela_display['Novo NS'] * 100).round(2).astype(str) + '%'
                 tabela_display['Delta NS (p.p.)'] = tabela_display['Delta NS (p.p.)'].round(2).apply(lambda x: f"+{x}" if x > 0 else str(x))
                 tabela_display['Impacto NS Todo (p.p)'] = tabela_display['Impacto NS Todo (p.p)'].round(4)
+                tabela_display['Impacto NPS Todo'] = tabela_display['Impacto NPS Todo'].round(3).apply(lambda x: f"+{x}" if x > 0 else str(x))
                 tabela_display['Impacto Prazo Todo (Dias Abs)'] = tabela_display['Impacto Prazo Todo (Dias Abs)'].round(4)
                 
                 st.dataframe(tabela_display, use_container_width=True)

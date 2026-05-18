@@ -31,9 +31,8 @@ def buscar_seller_fuzzy(nome_busca, lista_sellers):
 def clean_qtd_pedidos(val):
     if pd.isna(val): return 0
     val = str(val).strip()
-    # Remove pontos e vírgulas (ex: 1.021 vira 1021)
     val = val.replace('.', '').replace(',', '')
-    val = re.sub(r'\D', '', val) # Remove qualquer outro caractere não numérico
+    val = re.sub(r'\D', '', val)
     try:
         return int(val)
     except ValueError:
@@ -42,10 +41,10 @@ def clean_qtd_pedidos(val):
 def clean_prazo(val):
     if pd.isna(val): return 0.0
     val = str(val).strip()
-    val = re.sub(r'[^\d,\.-]', '', val) # Mantém apenas números, pontos e vírgulas
+    val = re.sub(r'[^\d,\.-]', '', val)
     if ',' in val:
-        val = val.replace('.', '') # Remove ponto de milhar se houver
-        val = val.replace(',', '.') # Transforma vírgula decimal em ponto
+        val = val.replace('.', '')
+        val = val.replace(',', '.')
     try:
         return float(val)
     except ValueError:
@@ -56,7 +55,7 @@ def clean_ns_column(val):
     val = str(val).strip()
     is_percent = '%' in val
     val = val.replace('%', '')
-    val = re.sub(r'[^\d,\.-]', '', val) # Remove emojis como 🔴, 🟢 e espaços
+    val = re.sub(r'[^\d,\.-]', '', val)
     if ',' in val:
         val = val.replace('.', '')
         val = val.replace(',', '.')
@@ -70,7 +69,6 @@ def clean_ns_column(val):
 uploaded_file = st.file_uploader("Suba a base analítica (CSV)", type=['csv'])
 
 if uploaded_file:
-    # Lendo o CSV forçando TUDO como texto (str) para evitar que o Pandas estrague o 1.021
     df = pd.read_csv(uploaded_file, dtype=str)
     
     # Validação de colunas necessárias
@@ -80,14 +78,13 @@ if uploaded_file:
     if not all(col in df.columns for col in cols_necessarias):
         st.error(f"Erro: O arquivo deve conter as colunas: {', '.join(cols_necessarias)}")
     else:
-        # --- APLICANDO A LIMPEZA ROBUSTA ---
+        # --- Aplicação da Limpeza Avançada ---
         df['Qtd Pedidos'] = df['Qtd Pedidos'].apply(clean_qtd_pedidos)
-        df['Prazo Prometido (Dias Úteis)'] = df['Prazo Prometido (Dias Úteis)'].apply(clean_prazo)
+        df['Prazo Prometido (Dias Úteis)'] = df['Prazo Prometido (Dias Úteis).'].apply(clean_prazo) if 'Prazo Prometido (Dias Úteis).' in df.columns else df['Prazo Prometido (Dias Úteis)'].apply(clean_prazo)
         
         ns_cols = ['NS (-3)', 'NS (-2)', 'NS (-1)', 'NS (Atual)', 'NS (+1)', 'NS (+2)', 'NS (+3)']
         for col in ns_cols:
             df[col] = df[col].apply(clean_ns_column)
-        # -----------------------------------
 
         # Métricas Iniciais
         ns_atual, prazo_atual = calcular_metricas_globais(df, 'NS (Atual)', 'Prazo Prometido (Dias Úteis)')
@@ -114,7 +111,7 @@ if uploaded_file:
         **O motor não alterará os prazos destes parceiros na otimização.**
         """)
         
-        seller_input = st.text_area("Formato: Nome do Seller, Prazo Fixo (um por linha). Ex:\nCarrefour, 2.0\nFasti Shop, 1.5")
+        seller_input = st.text_area("Formato: Nome do Seller, Prazo Fixo (um por linha). Ex:\nCarrefour, 2.0\nFast Shop, 1.5")
         regras_especificas = {}
         
         if seller_input:
@@ -137,7 +134,7 @@ if uploaded_file:
 
         # --- Motor de Otimização ---
         if st.button("🚀 Rodar Otimização", type="primary"):
-            with st.spinner("A otimizar cenários..."):
+            with st.spinner("A otimizar cenários logísticos..."):
                 df_otimizado = df.copy()
                 
                 df_otimizado['Cenário Recomendado'] = 'Atual'
@@ -158,7 +155,7 @@ if uploaded_file:
                         df_otimizado.loc[idx, 'Novo NS'] = df_otimizado.loc[idx, col_cenario]
                         df_otimizado.loc[idx, 'Cenário Recomendado'] = f"Fixo Manual ({prazo_fixo}d)"
                 
-                # 2. Heurística para os demais
+                # 2. Heurística para os demais sellers
                 sellers_livres = df_otimizado[~df_otimizado['Seller'].isin(regras_especificas.keys())].index
                 
                 df_otimizado['Ganho_NS_Mais1'] = df_otimizado['NS (+1)'] - df_otimizado['NS (Atual)']
@@ -193,7 +190,7 @@ if uploaded_file:
                         
                     elif prazo_sim > meta_prazo:
                         candidatos = df_otimizado.loc[sellers_livres]
-                        candidatos = candidatos[candidatos['Cenário Recomendado'].isin(['-2', '-1', 'Atual', '+1', '+2', '+3'])]
+                        candidatos = candidatos[candidatos['Cenário Recommended'].isin(['-2', '-1', 'Atual', '+1', '+2', '+3']) if 'Cenário Recommended' in candidatos.columns else candidatos['Cenário Recomendado'].isin(['-2', '-1', 'Atual', '+1', '+2', '+3'])]
                         if candidatos.empty: break
                         
                         candidatos['Score_Perda'] = candidatos['Perda_NS_Menos1'] * candidatos['Qtd Pedidos']
@@ -209,37 +206,62 @@ if uploaded_file:
                     
                     iterations += 1
 
-                # --- Apresentação de Resultados ---
-                st.subheader("📊 Resultados da Otimização")
+                # --- Processamento dos Resultados de Impacto ---
                 ns_final, prazo_final = calcular_metricas_globais(df_otimizado, 'Novo NS', 'Novo Prazo')
                 
-                res_col1, res_col2 = st.columns(2)
-                res_col1.metric("Novo NS Global Estimado", f"{ns_final*100:.2f}%", f"{(ns_final - ns_atual)*100:.2f} p.p.")
-                res_col2.metric("Novo Prazo Global Estimado", f"{prazo_final:.2f} dias", f"{prazo_final - prazo_atual:.2f} dias", delta_color="inverse")
+                # Diferença direta de NS por Seller (Em pontos percentuais)
+                df_otimizado['Delta NS (p.p.)'] = (df_otimizado['Novo NS'] - df_otimizado['NS (Atual)']) * 100
                 
+                # Impacto Ponderado de cada um no TODO
                 df_otimizado['Impacto NS Todo (p.p)'] = ((df_otimizado['Novo NS'] - df_otimizado['NS (Atual)']) * (df_otimizado['Qtd Pedidos'] / vol_total)) * 100
                 df_otimizado['Impacto Prazo Todo (Dias Abs)'] = (df_otimizado['Novo Prazo'] - df_otimizado['Prazo Prometido (Dias Úteis)']) * (df_otimizado['Qtd Pedidos'] / vol_total)
                 
+                # Montagem da Tabela Estruturada para Exibição e Exportação
                 tabela_final = df_otimizado[['Seller', 'Qtd Pedidos', 'Prazo Prometido (Dias Úteis)', 'NS (Atual)', 
-                                            'Cenário Recomendado', 'Novo Prazo', 'Novo NS', 
+                                            'Cenário Recomendado', 'Novo Prazo', 'Novo NS', 'Delta NS (p.p.)',
                                             'Impacto NS Todo (p.p)', 'Impacto Prazo Todo (Dias Abs)']].copy()
                 
                 tabela_final = tabela_final.sort_values(by='Impacto NS Todo (p.p)', ascending=False)
                 
-                # Visualização da Tabela no App
+                # Exibição dos KPI Cards Principais
+                st.subheader("📊 Resultados Globais da Otimização")
+                res_col1, res_col2 = st.columns(2)
+                
+                delta_ns_global_pp = (ns_final - ns_atual) * 100
+                res_col1.metric("Novo NS Global Estimado", f"{ns_final*100:.2f}%", f"{delta_ns_global_pp:+.2f} p.p.")
+                res_col2.metric("Novo Prazo Global Estimado", f"{prazo_final:.2f} dias", f"{prazo_final - prazo_atual:+.2f} dias", delta_color="inverse")
+                
+                # --- Análise de Impacto de NPS (Regra: 1 p.p de NS = 3 pontos de NPS) ---
+                st.subheader("🎯 Projeção de Impacto em NPS (Net Promoter Score)")
+                impacto_nps = delta_ns_global_pp * 3
+                
+                nps_col1, nps_col2 = st.columns(2)
+                with nps_col1:
+                    if impacto_nps >= 0:
+                        st.success(f"📈 **Ganho Estimado no NPS:** +{impacto_nps:.2f} pontos no Todo")
+                    else:
+                        st.error(f"📉 **Perda Estimada no NPS:** {impacto_nps:.2f} pontos no Todo")
+                with nps_col2:
+                    st.info(f"💡 *Regra de Negócio:* Cada 1.0 p.p. de alteração no Nível de Serviço (NS) reflete em ±3.0 pontos na percepção do cliente final (NPS).")
+                
+                st.divider()
+                st.markdown("### 📋 Tabela Comparativa de Ações Recomendadas por Seller")
+                
+                # Visualização da Tabela no App (Formatada)
                 tabela_display = tabela_final.copy()
                 tabela_display['NS (Atual)'] = (tabela_display['NS (Atual)'] * 100).round(2).astype(str) + '%'
                 tabela_display['Novo NS'] = (tabela_display['Novo NS'] * 100).round(2).astype(str) + '%'
+                tabela_display['Delta NS (p.p.)'] = tabela_display['Delta NS (p.p.)'].round(2).apply(lambda x: f"+{x}" if x > 0 else str(x))
                 tabela_display['Impacto NS Todo (p.p)'] = tabela_display['Impacto NS Todo (p.p)'].round(4)
                 tabela_display['Impacto Prazo Todo (Dias Abs)'] = tabela_display['Impacto Prazo Todo (Dias Abs)'].round(4)
                 
                 st.dataframe(tabela_display, use_container_width=True)
                 
-                # Botão de Exportação
+                # Botão de Exportação do CSV limpo
                 csv_export = tabela_final.to_csv(index=False).encode('utf-8')
                 st.download_button(
                     label="📥 Baixar Tabela de Ações Recomendadas (CSV)",
                     data=csv_export,
-                    file_name='resultado_otimizacao_logistica.csv',
+                    file_name='resultado_otimizacao_logistica_nps.csv',
                     mime='text/csv',
                 )
